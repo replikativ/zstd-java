@@ -22,6 +22,13 @@ import static org.replikativ.zstd.Memory.ARRAY_BYTE_BASE_OFFSET;
 public class ZstdJavaCompressor
         implements ZstdCompressor
 {
+    // Contexts by parameters, borrowed for one call and returned: the hash
+    // tables and sequence buffers are allocated once instead of per call. A
+    // borrowed context belongs to one thread, so an instance stays safe to
+    // share; the pool holds at most as many contexts as ran at once.
+    private final java.util.concurrent.ConcurrentHashMap<CompressionParameters, java.util.concurrent.ConcurrentLinkedQueue<CompressionContext>> contexts =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     @Override
     public int maxCompressedLength(int uncompressedSize)
     {
@@ -43,7 +50,21 @@ public class ZstdJavaCompressor
         long inputAddress = (long) ARRAY_BYTE_BASE_OFFSET + inputOffset;
         long outputAddress = (long) ARRAY_BYTE_BASE_OFFSET + outputOffset;
 
-        return ZstdFrameCompressor.compress(input, inputAddress, inputAddress + inputLength, output, outputAddress, outputAddress + maxOutputLength, CompressionParameters.DEFAULT_COMPRESSION_LEVEL);
+        CompressionParameters parameters = CompressionParameters.compute(CompressionParameters.DEFAULT_COMPRESSION_LEVEL, inputLength);
+        java.util.concurrent.ConcurrentLinkedQueue<CompressionContext> pool =
+                contexts.computeIfAbsent(parameters, p -> new java.util.concurrent.ConcurrentLinkedQueue<>());
+        CompressionContext context = pool.poll();
+        if (context == null) {
+            // sized for the parameters' whole window, so it serves any input they are computed for
+            context = new CompressionContext(parameters, inputAddress, Integer.MAX_VALUE);
+        }
+        context.reset(inputAddress);
+        try {
+            return ZstdFrameCompressor.compress(input, inputAddress, inputAddress + inputLength, output, outputAddress, outputAddress + maxOutputLength, parameters, context);
+        }
+        finally {
+            pool.offer(context);
+        }
     }
 
 

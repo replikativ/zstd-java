@@ -20,13 +20,13 @@ import static org.replikativ.zstd.Util.clamp;
 class CompressionContext
 {
     public final CompressionParameters parameters;
-    public final RepeatedOffsets offsets = new RepeatedOffsets();
+    public RepeatedOffsets offsets = new RepeatedOffsets();
     public final BlockCompressionState blockCompressionState;
     public final SequenceStore sequenceStore;
 
-    public final SequenceEncodingContext sequenceEncodingContext = new SequenceEncodingContext();
+    public SequenceEncodingContext sequenceEncodingContext = new SequenceEncodingContext();
 
-    public final HuffmanCompressionContext huffmanContext = new HuffmanCompressionContext();
+    public HuffmanCompressionContext huffmanContext = new HuffmanCompressionContext();
 
     public CompressionContext(CompressionParameters parameters, long baseAddress, int inputSize)
     {
@@ -41,6 +41,22 @@ class CompressionContext
         sequenceStore = new SequenceStore(blockSize, maxSequences);
 
         blockCompressionState = new BlockCompressionState(parameters, baseAddress);
+    }
+
+    /**
+     * Prepares a pooled context for a new frame at {@code baseAddress}. The
+     * hash and chain tables are zeroed and the sequence store emptied (its
+     * arrays are read only up to its counts); the small state that carries
+     * between blocks of a frame (repeated offsets, previous Huffman and FSE
+     * tables) is created anew, as in a fresh context.
+     */
+    public void reset(long baseAddress)
+    {
+        offsets = new RepeatedOffsets();
+        sequenceEncodingContext = new SequenceEncodingContext();
+        huffmanContext = new HuffmanCompressionContext();
+        blockCompressionState.reset(baseAddress);
+        sequenceStore.reset();
     }
 
     public void slideWindow(int slideWindowSize)

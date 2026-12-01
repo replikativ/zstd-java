@@ -298,6 +298,28 @@ class CompressionParameters
         return new CompressionParameters(windowLog, chainLog, hashLog, searchLog, searchLength, targetLength, strategy);
     }
 
+    // Value equality: ZstdJavaCompressor pools its contexts by parameters.
+    @Override
+    public boolean equals(Object o)
+    {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof CompressionParameters)) {
+            return false;
+        }
+        CompressionParameters p = (CompressionParameters) o;
+        return windowLog == p.windowLog && chainLog == p.chainLog && hashLog == p.hashLog
+                && searchLog == p.searchLog && searchLength == p.searchLength
+                && targetLength == p.targetLength && strategy == p.strategy;
+    }
+
+    @Override
+    public int hashCode()
+    {
+        return java.util.Objects.hash(windowLog, chainLog, hashLog, searchLog, searchLength, targetLength, strategy);
+    }
+
     private static CompressionParameters getDefaultParameters(int compressionLevel, long estimatedInputSize)
     {
         int table = 0;

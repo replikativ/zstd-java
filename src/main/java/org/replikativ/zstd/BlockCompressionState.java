@@ -20,7 +20,7 @@ class BlockCompressionState
     public final int[] hashTable;
     public final int[] chainTable;
 
-    private final long baseAddress;
+    private long baseAddress;
 
     // starting point of the window with respect to baseAddress
     private int windowBaseOffset;
@@ -53,6 +53,14 @@ class BlockCompressionState
     {
         Arrays.fill(hashTable, 0);
         Arrays.fill(chainTable, 0);
+    }
+
+    /** As a fresh instance at {@code baseAddress}: empty tables, no window offset. */
+    public void reset(long baseAddress)
+    {
+        this.baseAddress = baseAddress;
+        windowBaseOffset = 0;
+        reset();
     }
 
     public void enforceMaxDistance(long inputLimit, int maxDistance)

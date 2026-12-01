@@ -21,6 +21,15 @@
     (when-not (= m n) (throw (ex-info "short" {:got m :want n})))
     out))
 
+(def air-comp (io.airlift.compress.v3.zstd.ZstdJavaCompressor.))
+(defn air-compress
+  "aircompressor's original: a fresh context per call, the byte-for-byte oracle
+   for this port's output."
+  ^bytes [^bytes b]
+  (let [out (byte-array (.maxCompressedLength air-comp (alength b)))
+        n (.compress air-comp b 0 (alength b) out 0 (alength out))]
+    (Arrays/copyOf out n)))
+
 (defn jni-compress ^bytes [^bytes b level checksum?]
   (with-open [ctx (doto (ZstdCompressCtx.) (.setLevel (int level)) (.setChecksum (boolean checksum?)))]
     (.compress ctx b)))
@@ -56,6 +65,7 @@
           :let [n (alength b)]]
     (check [nm :ours->jni] #(Arrays/equals b (Zstd/decompress (ours-compress b) n)))
     (check [nm :ours->ours] #(Arrays/equals b (ours-decompress (ours-compress b) n)))
+    (check [nm :identical-to-aircompressor] #(Arrays/equals (ours-compress b) (air-compress b)))
     (check [nm :size] #(= n (.getDecompressedSize ours-decomp (ours-compress b) 0 (alength (ours-compress b)))))
     (doseq [level [1 3 9 19] checksum? [false true]
             :when (or (< n 4000000) (#{1 3} level))]
@@ -79,6 +89,25 @@
         (swap! outcomes update o (fnil inc 0))))
     @outcomes))
 
+(defn concurrent-identical
+  "Threads sharing one compressor, each through the inputs in its own order:
+   every frame must equal the oracle's, so no pooled context leaks state."
+  [inputs threads]
+  (let [inputs (vec (filter #(< (alength ^bytes (second %)) 2000000) inputs))
+        expected (mapv (fn [[_ b]] (air-compress b)) inputs)
+        shared (ZstdJavaCompressor.)
+        bad (atom 0)
+        work (fn [seed]
+               (let [r (Random. seed)]
+                 (doseq [i (shuffle (range (count inputs)))]
+                   (let [^bytes b (second (inputs i))
+                         out (byte-array (.maxCompressedLength shared (alength b)))
+                         n (.compress shared b 0 (alength b) out 0 (alength out))]
+                     (when-not (Arrays/equals (Arrays/copyOf out n) ^bytes (expected i)) (swap! bad inc))))))
+        fs (mapv #(future (work %)) (range threads))]
+    (run! deref fs)
+    @bad))
+
 (defn -main [& dirs]
   (let [blobs (map (fn [[p b]] [p b]) (filter #(.endsWith ^String (first %) ".raw") (mapcat files (take-last 1 dirs))))
         corpora (mapcat files (butlast dirs))
@@ -87,7 +116,9 @@
     (run-inputs inputs)
     (println "failures:" (count @failures))
     (doseq [f (take 20 @failures)] (println "  " f))
+    (println "concurrent mismatches:" (concurrent-identical inputs 8))
     (println "fuzz outcomes:" (fuzz (take 300 blobs) 20))
+    (shutdown-agents)
     (System/exit (if (empty? @failures) 0 1))))
 
 (defn fuzz-compare

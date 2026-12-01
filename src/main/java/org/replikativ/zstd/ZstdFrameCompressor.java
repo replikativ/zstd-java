@@ -149,7 +149,30 @@ final class ZstdFrameCompressor
         return (int) (output - outputAddress);
     }
 
+    /**
+     * As {@link #compress(Object, long, long, Object, long, long, int)}, with
+     * {@code parameters} computed by the caller and a {@code context} built for
+     * them and {@link CompressionContext#reset(long) reset} to {@code inputAddress}.
+     */
+    public static int compress(Object inputBase, long inputAddress, long inputLimit, Object outputBase, long outputAddress, long outputLimit, CompressionParameters parameters, CompressionContext context)
+    {
+        long output = outputAddress;
+
+        output += writeMagic(outputBase, output, outputLimit);
+        output += writeFrameHeader(outputBase, output, outputLimit, (int) (inputLimit - inputAddress), parameters.getWindowSize());
+        output += compressFrame(inputBase, inputAddress, inputLimit, outputBase, output, outputLimit, parameters, context);
+        output += writeChecksum(outputBase, output, outputLimit, inputBase, inputAddress, inputLimit);
+
+        return (int) (output - outputAddress);
+    }
+
     private static int compressFrame(Object inputBase, long inputAddress, long inputLimit, Object outputBase, long outputAddress, long outputLimit, CompressionParameters parameters)
+    {
+        return compressFrame(inputBase, inputAddress, inputLimit, outputBase, outputAddress, outputLimit, parameters,
+                new CompressionContext(parameters, inputAddress, (int) (inputLimit - inputAddress)));
+    }
+
+    private static int compressFrame(Object inputBase, long inputAddress, long inputLimit, Object outputBase, long outputAddress, long outputLimit, CompressionParameters parameters, CompressionContext context)
     {
         int blockSize = parameters.getBlockSize();
 
@@ -159,7 +182,6 @@ final class ZstdFrameCompressor
         long output = outputAddress;
         long input = inputAddress;
 
-        CompressionContext context = new CompressionContext(parameters, inputAddress, remaining);
         do {
             checkArgument(outputSize >= SIZE_OF_BLOCK_HEADER + MIN_BLOCK_SIZE, "Output buffer too small");
 
