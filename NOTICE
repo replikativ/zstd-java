@@ -1,0 +1,11 @@
+zstd-java
+=========
+
+This product is derived from aircompressor's pure-Java Zstandard implementation
+(https://github.com/airlift/aircompressor), licensed under the Apache License,
+Version 2.0. aircompressor's own notice is reproduced in NOTICE-aircompressor.md.
+
+Modifications by the replikativ contributors: memory access through VarHandle
+byte-array views instead of sun.misc.Unsafe, pooled compression contexts,
+a bucket sort for Huffman leaves, an interleaved byte histogram, and
+MalformedInputException for corrupt input the decoder overran on.
