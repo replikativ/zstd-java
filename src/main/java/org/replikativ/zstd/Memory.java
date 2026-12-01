@@ -78,6 +78,12 @@ final class Memory
         LONG.set((byte[]) base, (int) address, value);
     }
 
+    /** The bit-stream refill's read: a typed base and an int index, no conversions. */
+    static long getLong(byte[] base, long address)
+    {
+        return (long) LONG.get(base, (int) address);
+    }
+
     void copyMemory(Object srcBase, long srcAddress, Object destBase, long destAddress, long bytes)
     {
         System.arraycopy((byte[]) srcBase, (int) srcAddress, (byte[]) destBase, (int) destAddress, (int) bytes);

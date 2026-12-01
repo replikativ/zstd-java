@@ -132,7 +132,8 @@ final class BitInputStream
 
     static final class Loader
     {
-        private final Object inputBase;
+        // byte[], cast once: the refill below is the decoder's hottest read
+        private final byte[] inputBase;
         private final long startAddress;
         private long bits;
         private long currentAddress;
@@ -141,7 +142,7 @@ final class BitInputStream
 
         public Loader(Object inputBase, long startAddress, long currentAddress, long bits, int bitsConsumed)
         {
-            this.inputBase = inputBase;
+            this.inputBase = (byte[]) inputBase;
             this.startAddress = startAddress;
             this.bits = bits;
             this.currentAddress = currentAddress;
@@ -183,7 +184,7 @@ final class BitInputStream
             if (currentAddress >= startAddress + SIZE_OF_LONG) {
                 if (bytes > 0) {
                     currentAddress -= bytes;
-                    bits = MEMORY.getLong(inputBase, currentAddress);
+                    bits = Memory.getLong(inputBase, currentAddress);
                 }
                 bitsConsumed &= 0b111;
             }
@@ -191,13 +192,13 @@ final class BitInputStream
                 bytes = (int) (currentAddress - startAddress);
                 currentAddress = startAddress;
                 bitsConsumed -= bytes * SIZE_OF_LONG;
-                bits = MEMORY.getLong(inputBase, startAddress);
+                bits = Memory.getLong(inputBase, startAddress);
                 return true;
             }
             else {
                 currentAddress -= bytes;
                 bitsConsumed -= bytes * SIZE_OF_LONG;
-                bits = MEMORY.getLong(inputBase, currentAddress);
+                bits = Memory.getLong(inputBase, currentAddress);
             }
 
             return false;
