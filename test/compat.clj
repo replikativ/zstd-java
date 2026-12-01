@@ -88,3 +88,31 @@
     (doseq [f (take 20 @failures)] (println "  " f))
     (println "fuzz outcomes:" (fuzz (take 300 blobs) 20))
     (System/exit (if (empty? @failures) 0 1))))
+
+(defn fuzz-compare
+  "The same mutants through this port and aircompressor's Unsafe original:
+   where they differ, which one notices."
+  [inputs n-mutants]
+  (let [r (Random. 2) air (io.airlift.compress.v3.zstd.ZstdJavaDecompressor.) pairs (atom {}) examples (atom {})]
+    (doseq [[nm ^bytes b] inputs
+            :let [c (jni-compress b 3 false)]
+            _ (range n-mutants)]
+      (let [m (if (zero? (.nextInt r 4))
+                (Arrays/copyOf c (.nextInt r (max 1 (alength c))))
+                (let [m (aclone c) i (.nextInt r (alength m))] (aset m i (unchecked-byte (.nextInt r 256))) m))
+            run (fn [f] (try (f) :ok
+                             (catch MalformedInputException _ :malformed)
+                             (catch io.airlift.compress.v3.MalformedInputException _ :malformed)
+                             (catch Throwable t (.getSimpleName (class t)))))
+            n (+ 64 (alength b))
+            ours (run #(.decompress ours-decomp m 0 (alength m) (byte-array n) 0 n))
+            theirs (run #(.decompress air m 0 (alength m) (byte-array n) 0 n))]
+        (swap! pairs update [ours theirs] (fnil inc 0))
+        (when (and (not= ours theirs) (< (count (@examples [ours theirs])) 2))
+          (swap! examples update [ours theirs] (fnil conj []) [nm (alength m)]))))
+    {:pairs @pairs :examples @examples}))
+
+(defn fuzz-main [blob-dir]
+  (let [blobs (filter #(.endsWith ^String (first %) ".raw") (files blob-dir))]
+    (clojure.pprint/pprint (fuzz-compare (take 300 blobs) 20))
+    (System/exit 0)))
