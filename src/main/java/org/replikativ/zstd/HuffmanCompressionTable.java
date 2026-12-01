@@ -106,22 +106,50 @@ final class HuffmanCompressionTable
     {
         // populate the leaves of the node table from the histogram of counts
         // in descending order by count, ascending by symbol value.
+        //
+        // The order is exactly that of aircompressor's insertion sort, whose
+        // loop stops at position 1: symbol 0 stays at position 0, and symbols
+        // 1..maxSymbol follow by descending count, ties by ascending symbol.
+        // Bucketed by the count's highest bit instead (buckets never reorder
+        // counts across them), then a stable insertion sort within each bucket.
         short current = 0;
 
-        for (int symbol = 0; symbol <= maxSymbol; symbol++) {
+        nodeTable.count[0] = counts[0];
+        nodeTable.symbols[0] = 0;
+
+        int[] bucketStart = new int[34]; // bucket b: counts with highest bit b-1, 0 for a zero count
+        for (int symbol = 1; symbol <= maxSymbol; symbol++) {
+            bucketStart[bucketOf(counts[symbol])]++;
+        }
+        // positions from 1, largest bucket first
+        int position = 1;
+        for (int b = 33; b >= 0; b--) {
+            int size = bucketStart[b];
+            bucketStart[b] = position;
+            position += size;
+        }
+        int[] next = bucketStart.clone();
+        for (int symbol = 1; symbol <= maxSymbol; symbol++) {
             int count = counts[symbol];
-
-            // simple insertion sort
-            int position = current;
-            while (position > 1 && count > nodeTable.count[position - 1]) {
-                nodeTable.copyNode(position - 1, position);
-                position--;
+            int at = next[bucketOf(count)]++;
+            nodeTable.count[at] = count;
+            nodeTable.symbols[at] = symbol;
+        }
+        for (int b = 33; b >= 0; b--) {
+            int start = bucketStart[b];
+            int end = next[b];
+            for (int i = start + 1; i < end; i++) {
+                int count = nodeTable.count[i];
+                int symbol = nodeTable.symbols[i];
+                int j = i;
+                while (j > start && count > nodeTable.count[j - 1]) {
+                    nodeTable.count[j] = nodeTable.count[j - 1];
+                    nodeTable.symbols[j] = nodeTable.symbols[j - 1];
+                    j--;
+                }
+                nodeTable.count[j] = count;
+                nodeTable.symbols[j] = symbol;
             }
-
-            nodeTable.count[position] = count;
-            nodeTable.symbols[position] = symbol;
-
-            current++;
         }
 
         int lastNonZero = maxSymbol;
@@ -187,6 +215,11 @@ final class HuffmanCompressionTable
         }
 
         return lastNonZero;
+    }
+
+    private static int bucketOf(int count)
+    {
+        return 32 - Integer.numberOfLeadingZeros(count);
     }
 
     // TODO: consider encoding 2 symbols at a time

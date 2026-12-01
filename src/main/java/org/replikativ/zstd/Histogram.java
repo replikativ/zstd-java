@@ -15,7 +15,6 @@ package org.replikativ.zstd;
 
 import java.util.Arrays;
 
-import static org.replikativ.zstd.Memory.MEMORY;
 import static org.replikativ.zstd.Memory.ARRAY_BYTE_BASE_OFFSET;
 
 final class Histogram
@@ -24,17 +23,33 @@ final class Histogram
     {
     }
 
-    // TODO: count parallel heuristic for large inputs
+    // Four interleaved count arrays, merged at the end (zstd's HIST_count_parallel):
+    // consecutive equal bytes then increment different arrays instead of waiting
+    // on each other. The counts are the same as a single pass.
     private static void count(Object inputBase, long inputAddress, int inputSize, int[] counts)
     {
-        long input = inputAddress;
+        byte[] input = (byte[]) inputBase;
+        int i = (int) inputAddress;
+        int end = i + inputSize;
 
         Arrays.fill(counts, 0);
+        int[] counts1 = new int[256];
+        int[] counts2 = new int[256];
+        int[] counts3 = new int[256];
 
-        for (int i = 0; i < inputSize; i++) {
-            int symbol = MEMORY.getByte(inputBase, input) & 0xFF;
-            input++;
-            counts[symbol]++;
+        for (; i + 4 <= end; i += 4) {
+            counts[input[i] & 0xFF]++;
+            counts1[input[i + 1] & 0xFF]++;
+            counts2[input[i + 2] & 0xFF]++;
+            counts3[input[i + 3] & 0xFF]++;
+        }
+        for (; i < end; i++) {
+            counts[input[i] & 0xFF]++;
+        }
+        // callers pass arrays sized for their alphabet; a symbol beyond it never occurs
+        int symbols = Math.min(256, counts.length);
+        for (int symbol = 0; symbol < symbols; symbol++) {
+            counts[symbol] += counts1[symbol] + counts2[symbol] + counts3[symbol];
         }
     }
 
