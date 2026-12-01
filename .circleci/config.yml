@@ -1,0 +1,102 @@
+version: 2.1
+
+orbs:
+  tools: replikativ/clj-tools@0
+
+executors:
+  # The full suite needs aircompressor (the byte-for-byte oracle), which needs Java 22+.
+  jdk25:
+    docker:
+      - image: cimg/clojure:1.12-openjdk-25.0
+    working_directory: ~/repo
+  # The jar targets Java 17: build and run it there.
+  jdk17:
+    docker:
+      - image: cimg/clojure:1.12-openjdk-17.0
+    working_directory: ~/repo
+
+commands:
+  restore-deps:
+    steps:
+      - restore_cache:
+          keys:
+            - v1-deps-{{ checksum "deps.edn" }}
+            - v1-deps-
+      - run:
+          name: Resolve deps (retry transient repo failures)
+          command: |
+            for i in 1 2 3; do
+              clojure -P -M:test:smoke && clojure -P -T:build && exit 0
+              echo "dep resolution attempt $i failed; retry in 5s" >&2
+              sleep 5
+            done
+            exit 1
+  save-deps:
+    steps:
+      - save_cache:
+          key: v1-deps-{{ checksum "deps.edn" }}
+          paths:
+            - ~/.m2
+            - ~/.gitlibs
+            - .cpcache
+
+jobs:
+  suite:
+    executor: jdk25
+    steps:
+      - checkout
+      - restore-deps
+      - run:
+          name: Compile (--release 17)
+          command: clojure -T:build javac
+      - run:
+          name: Correctness against zstd-jni, byte-identical to aircompressor, streams, concurrency, fuzz
+          command: clojure -J-Xmx2g -J--enable-native-access=ALL-UNNAMED -M:test -m compat
+      - run:
+          name: Jar
+          command: clojure -T:build jar
+      - save-deps
+
+  java17:
+    executor: jdk17
+    steps:
+      - checkout
+      - restore-deps
+      - run:
+          name: Compile and smoke test on Java 17
+          command: clojure -T:build javac && clojure -J-Xmx1g -M:smoke
+
+workflows:
+  build-and-test:
+    jobs:
+      # The orb's deploy/release/format jobs do not check out; they attach the
+      # workspace tools/setup persists.
+      - tools/setup:
+          context: docker-deploy
+          setup_cljs: false
+      - suite
+      - java17
+      - tools/format:
+          context: docker-deploy
+          requires:
+            - tools/setup
+      - tools/deploy:
+          context:
+            - clojars-deploy
+            - docker-deploy
+          filters:
+            branches:
+              only: main
+          requires:
+            - tools/setup
+            - suite
+            - java17
+      - tools/release:
+          context:
+            - github-token
+            - docker-deploy
+          filters:
+            branches:
+              only: main
+          requires:
+            - tools/deploy

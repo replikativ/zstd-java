@@ -1,4 +1,37 @@
 {:paths ["target/classes"]
- :aliases {:test {:extra-paths ["test"]
-                  :extra-deps {com.github.luben/zstd-jni {:mvn/version "1.5.6-8"}
-                               io.airlift/aircompressor-v3 {:mvn/version "3.16"}}}}}
+
+ ;; Java only: the classes are built, not checked in. This lets a :local/root
+ ;; or :git/url consumer build them (`clj -X:deps prep`); the Maven jar carries
+ ;; them already.
+ :deps/prep-lib {:ensure "target/classes"
+                 :alias :build
+                 :fn javac}
+
+ :aliases
+ {;; The full suite: zstd-jni as the reference decoder, aircompressor (Java
+  ;; 22+) as the byte-for-byte oracle for compressed output.
+  :test {:extra-paths ["test"]
+         :extra-deps {com.github.luben/zstd-jni {:mvn/version "1.5.6-8"}
+                      io.airlift/aircompressor-v3 {:mvn/version "3.16"}
+                      com.clojure-goes-fast/clj-async-profiler {:mvn/version "1.8.0"}}
+         :jvm-opts ["-Djdk.attach.allowAttachSelf" "-XX:+UnlockDiagnosticVMOptions" "-XX:+DebugNonSafepoints"]}
+
+  ;; Round trips against zstd-jni only: runs on Java 17.
+  :smoke {:extra-paths ["test"]
+          :extra-deps {com.github.luben/zstd-jni {:mvn/version "1.5.6-8"}}
+          :main-opts ["-m" "smoke"]}
+
+  :build {:deps {io.github.clojure/tools.build {:mvn/version "0.10.5"}
+                 slipset/deps-deploy {:mvn/version "0.2.2"}
+                 io.github.borkdude/gh-release-artifact
+                 {:git/sha "b946558225a7839f6a0f644834e838e190dc2262"}
+                 babashka/babashka.curl {:mvn/version "0.1.2"}
+                 babashka/fs {:mvn/version "0.3.17"}
+                 cheshire/cheshire {:mvn/version "5.11.0"}}
+          :ns-default build}
+
+  ;; Same names as the rest of replikativ, for the shared CircleCI orb.
+  :format {:extra-deps {cljfmt/cljfmt {:mvn/version "0.9.2"}}
+           :main-opts ["-m" "cljfmt.main" "check" "test" "build.clj"]}
+  :ffix {:extra-deps {cljfmt/cljfmt {:mvn/version "0.9.2"}}
+         :main-opts ["-m" "cljfmt.main" "fix" "test" "build.clj"]}}}

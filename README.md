@@ -15,6 +15,25 @@ Frames are standard Zstandard frames: they are read by the reference C library
 (`zstd-jni`), Node's built-in `zlib` zstd and any other conforming decoder, and
 this library reads theirs.
 
+## Installation
+
+[![Clojars Project](https://img.shields.io/clojars/v/org.replikativ/zstd-java.svg)](https://clojars.org/org.replikativ/zstd-java)
+
+```clojure
+org.replikativ/zstd-java {:mvn/version "RELEASE"}
+```
+
+```xml
+<repository><id>clojars</id><url>https://repo.clojars.org/</url></repository>
+<dependency>
+  <groupId>org.replikativ</groupId>
+  <artifactId>zstd-java</artifactId>
+  <version><!-- see Clojars --></version>
+</dependency>
+```
+
+Java 17 or newer. No other dependencies.
+
 ## Usage
 
 ```java
@@ -74,9 +93,14 @@ compressor), and mutated or truncated frames, which must decode or raise
 `MalformedInputException`.
 
 ```
+clojure -T:build javac
+clojure -M:test -m compat                                   # generated inputs (CI)
 clojure -M:test -m compat <corpus dirs...> <dir of .raw blobs>
+clojure -M:smoke                                            # Java 17: zstd-jni round trips only
 clojure -M:test -m bench <dir of .raw blobs> <corpus dir>
 ```
+
+The full suite needs Java 22+ for its aircompressor oracle; `:smoke` runs on 17.
 
 ## License
 

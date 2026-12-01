@@ -13,13 +13,13 @@
         frames (mapv #(Zstd/compress ^bytes % 3) raws)
         cases
         [["jni: new stream per blob" (fn [^bytes b] (let [bo (ByteArrayOutputStream.)] (with-open [o (ZstdOutputStream. bo (int 3))] (.write o b)) (.toByteArray bo)))
-                                     (fn [^bytes c n] (with-open [i (ZstdInputStream. (ByteArrayInputStream. c))] (.readAllBytes i)))]
+          (fn [^bytes c n] (with-open [i (ZstdInputStream. (ByteArrayInputStream. c))] (.readAllBytes i)))]
          ["jni: one-shot Zstd/compress" (fn [^bytes b] (Zstd/compress b 3)) (fn [^bytes c n] (Zstd/decompress c (int n)))]
          ["jni: reused context" (fn [^bytes b] (.compress cctx b)) (fn [^bytes c n] (.decompress dctx c (int n)))]
          ["port: new stream per blob" (fn [^bytes b] (let [bo (ByteArrayOutputStream.)] (with-open [o (ZstdJavaOutputStream. bo)] (.write o b)) (.toByteArray bo)))
-                                      (fn [^bytes c n] (with-open [i (ZstdJavaInputStream. (ByteArrayInputStream. c))] (.readAllBytes i)))]
+          (fn [^bytes c n] (with-open [i (ZstdJavaInputStream. (ByteArrayInputStream. c))] (.readAllBytes i)))]
          ["port: block call" (fn [^bytes b] (let [out (byte-array (.maxCompressedLength pc (alength b)))] (.compress pc b 0 (alength b) out 0 (alength out))))
-                             (fn [^bytes c n] (let [out (byte-array n)] (.decompress pd c 0 (alength c) out 0 n)))]]
+          (fn [^bytes c n] (let [out (byte-array n)] (.decompress pd c 0 (alength c) out 0 n)))]]
         pass (fn [f xs] (let [t (System/nanoTime)] (doseq [x xs] (f x)) (- (System/nanoTime) t)))
         dpass (fn [d] (let [t (System/nanoTime)] (doseq [[c r] (map vector frames raws)] (d c (alength ^bytes r))) (- (System/nanoTime) t)))
         acc (atom {})]

@@ -131,9 +131,24 @@
     (run! deref fs)
     @bad))
 
+(defn generated
+  "Text-like and datom-like inputs, for a run without corpora (CI)."
+  []
+  (let [r (Random. 4)
+        words ["datom" "entity" "attribute" "value" "tx" "retract" "assert" "index" "eavt" "aevt" ":db/ident" ":person/name"]
+        text (fn [n] (let [sb (StringBuilder.)]
+                       (while (< (.length sb) n)
+                         (.append sb (words (.nextInt r (count words))))
+                         (.append sb (if (zero? (.nextInt r 7)) (str " " (.nextInt r 100000) "\n") " ")))
+                       (.getBytes (subs (str sb) 0 n) "UTF-8")))]
+    (for [n [100 1000 4000 6200 9000 16384 70000 131072 131073 500000 2000000]]
+      [(str "text-" n) (text n)])))
+
 (defn -main [& dirs]
   (let [blobs (map (fn [[p b]] [p b]) (filter #(.endsWith ^String (first %) ".raw") (mapcat files (take-last 1 dirs))))
         corpora (mapcat files (butlast dirs))
+        ;; no arguments: synthetic and generated inputs only, and they stand in for the blobs below
+        blobs (if (seq dirs) blobs (generated))
         inputs (concat (synthetic) corpora blobs)]
     (println "inputs:" (count inputs) "bytes:" (reduce + (map (comp alength second) inputs)))
     (run-inputs inputs)
