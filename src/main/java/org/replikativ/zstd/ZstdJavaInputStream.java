@@ -86,13 +86,18 @@ public final class ZstdJavaInputStream
                 throw new IOException("Not enough input bytes");
             }
 
-            decompressor.partialDecompress(
-                    inputBuffer,
-                    inputBufferOffset + ARRAY_BYTE_BASE_OFFSET,
-                    inputBufferLimit + ARRAY_BYTE_BASE_OFFSET,
-                    outputBuffer,
-                    outputOffset + outputUsed,
-                    outputLimit);
+            try {
+                decompressor.partialDecompress(
+                        inputBuffer,
+                        inputBufferOffset + ARRAY_BYTE_BASE_OFFSET,
+                        inputBufferLimit + ARRAY_BYTE_BASE_OFFSET,
+                        outputBuffer,
+                        outputOffset + outputUsed,
+                        outputLimit);
+            }
+            catch (IndexOutOfBoundsException | IllegalStateException e) {
+                throw MalformedInputException.of(inputBufferOffset, e);
+            }
 
             inputBufferOffset += decompressor.getInputConsumed();
             outputUsed += decompressor.getOutputBufferUsed();

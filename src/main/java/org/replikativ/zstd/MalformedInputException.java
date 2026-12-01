@@ -29,6 +29,18 @@ public class MalformedInputException
         this.offset = offset;
     }
 
+    /**
+     * Malformed input the decoder met as an index or state error: the Java
+     * decoder's tables are sized for valid input and overrun on some corrupt
+     * frames (aircompressor does the same). A corrupt blob is reported as one.
+     */
+    static MalformedInputException of(long offset, RuntimeException cause)
+    {
+        MalformedInputException e = new MalformedInputException(offset, "Malformed input (" + cause + ")");
+        e.initCause(cause);
+        return e;
+    }
+
     public long getOffset()
     {
         return offset;

@@ -36,7 +36,12 @@ public class ZstdJavaDecompressor
         long outputAddress = (long) ARRAY_BYTE_BASE_OFFSET + outputOffset;
         long outputLimit = outputAddress + maxOutputLength;
 
-        return decompressor.decompress(input, inputAddress, inputLimit, output, outputAddress, outputLimit);
+        try {
+            return decompressor.decompress(input, inputAddress, inputLimit, output, outputAddress, outputLimit);
+        }
+        catch (IndexOutOfBoundsException | IllegalStateException e) {
+            throw MalformedInputException.of(inputOffset, e);
+        }
     }
 
 
@@ -44,7 +49,12 @@ public class ZstdJavaDecompressor
     public long getDecompressedSize(byte[] input, int offset, int length)
     {
         long baseAddress = (long) ARRAY_BYTE_BASE_OFFSET + offset;
-        return ZstdFrameDecompressor.getDecompressedSize(input, baseAddress, baseAddress + length);
+        try {
+            return ZstdFrameDecompressor.getDecompressedSize(input, baseAddress, baseAddress + length);
+        }
+        catch (IndexOutOfBoundsException | IllegalStateException e) {
+            throw MalformedInputException.of(offset, e);
+        }
     }
 
     private static void verifyRange(byte[] data, int offset, int length)
