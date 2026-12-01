@@ -6,17 +6,17 @@
            [java.io ByteArrayInputStream ByteArrayOutputStream]
            [java.util Arrays Random]))
 
-(def comp (ZstdJavaCompressor.))
-(def decomp (ZstdJavaDecompressor.))
+(def ours-comp (ZstdJavaCompressor.))
+(def ours-decomp (ZstdJavaDecompressor.))
 
 (defn ours-compress ^bytes [^bytes b]
-  (let [out (byte-array (.maxCompressedLength comp (alength b)))
-        n (.compress comp b 0 (alength b) out 0 (alength out))]
+  (let [out (byte-array (.maxCompressedLength ours-comp (alength b)))
+        n (.compress ours-comp b 0 (alength b) out 0 (alength out))]
     (Arrays/copyOf out n)))
 
 (defn ours-decompress ^bytes [^bytes c n]
   (let [out (byte-array n)
-        m (.decompress decomp c 0 (alength c) out 0 n)]
+        m (.decompress ours-decomp c 0 (alength c) out 0 n)]
     (when-not (= m n) (throw (ex-info "short" {:got m :want n})))
     out))
 
@@ -55,7 +55,7 @@
           :let [n (alength b)]]
     (check [nm :ours->jni] #(Arrays/equals b (Zstd/decompress (ours-compress b) n)))
     (check [nm :ours->ours] #(Arrays/equals b (ours-decompress (ours-compress b) n)))
-    (check [nm :size] #(= n (.getDecompressedSize decomp (ours-compress b) 0 (alength (ours-compress b)))))
+    (check [nm :size] #(= n (.getDecompressedSize ours-decomp (ours-compress b) 0 (alength (ours-compress b)))))
     (doseq [level [1 3 9 19] checksum? [false true]
             :when (or (< n 4000000) (#{1 3} level))]
       (check [nm :jni->ours level checksum?] #(Arrays/equals b (ours-decompress (jni-compress b level checksum?) n))))
@@ -72,7 +72,7 @@
       (let [m (if (zero? (.nextInt r 4))
                 (Arrays/copyOf c (.nextInt r (max 1 (alength c))))
                 (let [m (aclone c) i (.nextInt r (alength m))] (aset m i (unchecked-byte (.nextInt r 256))) m))
-            o (try (.decompress decomp m 0 (alength m) (byte-array (+ 64 (alength b))) 0 (+ 64 (alength b))) :ok
+            o (try (.decompress ours-decomp m 0 (alength m) (byte-array (+ 64 (alength b))) 0 (+ 64 (alength b))) :ok
                    (catch MalformedInputException _ :malformed)
                    (catch Throwable t (.getName (class t))))]
         (swap! outcomes update o (fnil inc 0))))
