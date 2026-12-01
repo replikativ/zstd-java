@@ -1,6 +1,7 @@
 (ns compat
   "Correctness against zstd-jni (the reference C library): every input in both
    directions, at several levels, as blocks and as streams, and malformed input."
+  (:require [clojure.pprint])
   (:import [com.github.luben.zstd Zstd ZstdCompressCtx ZstdInputStream ZstdOutputStream]
            [org.replikativ.zstd ZstdJavaCompressor ZstdJavaDecompressor ZstdJavaInputStream ZstdJavaOutputStream MalformedInputException]
            [java.io ByteArrayInputStream ByteArrayOutputStream]
