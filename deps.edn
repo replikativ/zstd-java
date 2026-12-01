@@ -1,0 +1,4 @@
+{:paths ["target/classes"]
+ :aliases {:test {:extra-paths ["test"]
+                  :extra-deps {com.github.luben/zstd-jni {:mvn/version "1.5.6-8"}
+                               io.airlift/aircompressor-v3 {:mvn/version "3.16"}}}}}

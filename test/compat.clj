@@ -1,0 +1,90 @@
+(ns compat
+  "Correctness against zstd-jni (the reference C library): every input in both
+   directions, at several levels, as blocks and as streams, and malformed input."
+  (:import [com.github.luben.zstd Zstd ZstdCompressCtx ZstdInputStream ZstdOutputStream]
+           [org.replikativ.zstd ZstdJavaCompressor ZstdJavaDecompressor ZstdJavaInputStream ZstdJavaOutputStream MalformedInputException]
+           [java.io ByteArrayInputStream ByteArrayOutputStream]
+           [java.util Arrays Random]))
+
+(def comp (ZstdJavaCompressor.))
+(def decomp (ZstdJavaDecompressor.))
+
+(defn ours-compress ^bytes [^bytes b]
+  (let [out (byte-array (.maxCompressedLength comp (alength b)))
+        n (.compress comp b 0 (alength b) out 0 (alength out))]
+    (Arrays/copyOf out n)))
+
+(defn ours-decompress ^bytes [^bytes c n]
+  (let [out (byte-array n)
+        m (.decompress decomp c 0 (alength c) out 0 n)]
+    (when-not (= m n) (throw (ex-info "short" {:got m :want n})))
+    out))
+
+(defn jni-compress ^bytes [^bytes b level checksum?]
+  (with-open [ctx (doto (ZstdCompressCtx.) (.setLevel (int level)) (.setChecksum (boolean checksum?)))]
+    (.compress ctx b)))
+
+(defn stream-ours->jni ^bytes [^bytes b]
+  (let [bo (ByteArrayOutputStream.)]
+    (with-open [o (ZstdJavaOutputStream. bo)] (.write o b))
+    (with-open [i (ZstdInputStream. (ByteArrayInputStream. (.toByteArray bo)))] (.readAllBytes i))))
+
+(defn stream-jni->ours ^bytes [^bytes b]
+  (let [bo (ByteArrayOutputStream.)]
+    (with-open [o (ZstdOutputStream. bo (int 3))] (.write o b))
+    (with-open [i (ZstdJavaInputStream. (ByteArrayInputStream. (.toByteArray bo)))] (.readAllBytes i))))
+
+(defn files [dir]
+  (->> (file-seq (java.io.File. dir)) (filter #(.isFile ^java.io.File %))
+       (map (fn [^java.io.File f] [(.getPath f) (java.nio.file.Files/readAllBytes (.toPath f))]))))
+
+(defn synthetic []
+  (let [r (Random. 1)
+        rnd (fn [n] (let [b (byte-array n)] (.nextBytes r b) b))]
+    (concat (for [n (range 0 301)] [(str "rand-" n) (rnd n)])
+            (for [n [131071 131072 131073 262144 1048576]] [(str "rand-" n) (rnd n)])
+            (for [n [1 7 8 9 131072 1048576 4194304]] [(str "zeros-" n) (byte-array n)])
+            [["pattern-1M" (byte-array (for [i (range 1048576)] (unchecked-byte (mod (* i 31) 251))))]])))
+
+(def failures (atom []))
+(defn check [label pred] (when-not (try (pred) (catch Throwable t (swap! failures conj [label (str t)]) true))
+                           (swap! failures conj [label :mismatch])))
+
+(defn run-inputs [inputs]
+  (doseq [[nm ^bytes b] inputs
+          :let [n (alength b)]]
+    (check [nm :ours->jni] #(Arrays/equals b (Zstd/decompress (ours-compress b) n)))
+    (check [nm :ours->ours] #(Arrays/equals b (ours-decompress (ours-compress b) n)))
+    (check [nm :size] #(= n (.getDecompressedSize decomp (ours-compress b) 0 (alength (ours-compress b)))))
+    (doseq [level [1 3 9 19] checksum? [false true]
+            :when (or (< n 4000000) (#{1 3} level))]
+      (check [nm :jni->ours level checksum?] #(Arrays/equals b (ours-decompress (jni-compress b level checksum?) n))))
+    (check [nm :stream-ours->jni] #(Arrays/equals b (stream-ours->jni b)))
+    (check [nm :stream-jni->ours] #(Arrays/equals b (stream-jni->ours b)))))
+
+(defn fuzz [inputs n-mutants]
+  ;; a mutated or truncated frame must be rejected with MalformedInputException,
+  ;; decode to something, or fail closed; never anything else
+  (let [r (Random. 2) outcomes (atom {})]
+    (doseq [[_ ^bytes b] inputs
+            :let [c (jni-compress b 3 false)]
+            _ (range n-mutants)]
+      (let [m (if (zero? (.nextInt r 4))
+                (Arrays/copyOf c (.nextInt r (max 1 (alength c))))
+                (let [m (aclone c) i (.nextInt r (alength m))] (aset m i (unchecked-byte (.nextInt r 256))) m))
+            o (try (.decompress decomp m 0 (alength m) (byte-array (+ 64 (alength b))) 0 (+ 64 (alength b))) :ok
+                   (catch MalformedInputException _ :malformed)
+                   (catch Throwable t (.getName (class t))))]
+        (swap! outcomes update o (fnil inc 0))))
+    @outcomes))
+
+(defn -main [& dirs]
+  (let [blobs (map (fn [[p b]] [p b]) (filter #(.endsWith ^String (first %) ".raw") (mapcat files (take-last 1 dirs))))
+        corpora (mapcat files (butlast dirs))
+        inputs (concat (synthetic) corpora blobs)]
+    (println "inputs:" (count inputs) "bytes:" (reduce + (map (comp alength second) inputs)))
+    (run-inputs inputs)
+    (println "failures:" (count @failures))
+    (doseq [f (take 20 @failures)] (println "  " f))
+    (println "fuzz outcomes:" (fuzz (take 300 blobs) 20))
+    (System/exit (if (empty? @failures) 0 1))))
