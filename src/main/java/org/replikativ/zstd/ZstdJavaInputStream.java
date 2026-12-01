@@ -95,7 +95,7 @@ public final class ZstdJavaInputStream
                         outputOffset + outputUsed,
                         outputLimit);
             }
-            catch (IndexOutOfBoundsException | IllegalStateException e) {
+            catch (IndexOutOfBoundsException e) {
                 throw MalformedInputException.of(inputBufferOffset, e);
             }
 

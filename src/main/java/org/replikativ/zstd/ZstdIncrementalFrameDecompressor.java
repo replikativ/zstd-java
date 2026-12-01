@@ -187,8 +187,8 @@ public class ZstdIncrementalFrameDecompressor
                     blockHeader = MEMORY.getByte(inputBase, input) & 0xFF |
                             (MEMORY.getByte(inputBase, input + 1) & 0xFF) << 8 |
                             (MEMORY.getByte(inputBase, input + 2) & 0xFF) << 16;
-                    int expected = MEMORY.getInt(inputBase, input) & 0xFF_FFFF;
-                    verify(blockHeader == expected, input, "oops");
+                    // upstream re-read the header with a 4-byte read here as a
+                    // check: one byte past the input, which Unsafe did not notice
                 }
                 input += SIZE_OF_BLOCK_HEADER;
                 state = State.READ_BLOCK;

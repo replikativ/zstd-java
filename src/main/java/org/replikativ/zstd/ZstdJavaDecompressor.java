@@ -48,6 +48,7 @@ public class ZstdJavaDecompressor
     @Override
     public long getDecompressedSize(byte[] input, int offset, int length)
     {
+        verifyRange(input, offset, length);
         long baseAddress = (long) ARRAY_BYTE_BASE_OFFSET + offset;
         try {
             return ZstdFrameDecompressor.getDecompressedSize(input, baseAddress, baseAddress + length);

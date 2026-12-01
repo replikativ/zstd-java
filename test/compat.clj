@@ -44,6 +44,27 @@
     (with-open [o (ZstdOutputStream. bo (int 3))] (.write o b))
     (with-open [i (ZstdJavaInputStream. (ByteArrayInputStream. (.toByteArray bo)))] (.readAllBytes i))))
 
+(defn trickle
+  "An InputStream that hands out 1..16 bytes per read, so the stream decoder
+   meets block headers and blocks at every buffer boundary."
+  ^java.io.InputStream [^bytes b seed]
+  (let [r (Random. seed) pos (atom 0)]
+    (proxy [java.io.InputStream] []
+      (read
+        ([] (if (< @pos (alength b)) (let [v (bit-and (aget b @pos) 0xff)] (swap! pos inc) v) -1))
+        ([^bytes buf off len]
+         (if (>= @pos (alength b)) -1
+             (let [n (min len (inc (.nextInt r 16)) (- (alength b) @pos))]
+               (System/arraycopy b @pos buf off n) (swap! pos + n) n)))))))
+
+(defn stream-jni-flushed->ours
+  "zstd-jni flushing after every ~100 bytes: many small blocks."
+  ^bytes [^bytes b seed]
+  (let [bo (ByteArrayOutputStream.)]
+    (with-open [o (ZstdOutputStream. bo (int 3))]
+      (loop [i 0] (when (< i (alength b)) (let [n (min 100 (- (alength b) i))] (.write o b i n) (.flush o) (recur (+ i n))))))
+    (with-open [i (ZstdJavaInputStream. (trickle (.toByteArray bo) seed))] (.readAllBytes i))))
+
 (defn files [dir]
   (->> (file-seq (java.io.File. dir)) (filter #(.isFile ^java.io.File %))
        (map (fn [^java.io.File f] [(.getPath f) (java.nio.file.Files/readAllBytes (.toPath f))]))))
@@ -71,7 +92,9 @@
             :when (or (< n 4000000) (#{1 3} level))]
       (check [nm :jni->ours level checksum?] #(Arrays/equals b (ours-decompress (jni-compress b level checksum?) n))))
     (check [nm :stream-ours->jni] #(Arrays/equals b (stream-ours->jni b)))
-    (check [nm :stream-jni->ours] #(Arrays/equals b (stream-jni->ours b)))))
+    (check [nm :stream-jni->ours] #(Arrays/equals b (stream-jni->ours b)))
+    (when (< n 2000000)
+      (check [nm :stream-jni-flushed->ours] #(Arrays/equals b (stream-jni-flushed->ours b (hash nm)))))))
 
 (defn fuzz [inputs n-mutants]
   ;; a mutated or truncated frame must be rejected with MalformedInputException,

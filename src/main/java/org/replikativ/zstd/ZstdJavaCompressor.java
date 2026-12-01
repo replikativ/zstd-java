@@ -26,6 +26,8 @@ public class ZstdJavaCompressor
     // tables and sequence buffers are allocated once instead of per call. A
     // borrowed context belongs to one thread, so an instance stays safe to
     // share; the pool holds at most as many contexts as ran at once.
+    private static final int MAX_POOLED = Math.max(4, Runtime.getRuntime().availableProcessors());
+
     private final java.util.concurrent.ConcurrentHashMap<CompressionParameters, java.util.concurrent.ConcurrentLinkedQueue<CompressionContext>> contexts =
             new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -63,7 +65,10 @@ public class ZstdJavaCompressor
             return ZstdFrameCompressor.compress(input, inputAddress, inputAddress + inputLength, output, outputAddress, outputAddress + maxOutputLength, parameters, context);
         }
         finally {
-            pool.offer(context);
+            // a burst of threads must not keep its contexts for good
+            if (pool.size() < MAX_POOLED) {
+                pool.offer(context);
+            }
         }
     }
 
