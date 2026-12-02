@@ -266,13 +266,20 @@ final class ZstdFrameCompressor
         int compressedSize = compressedLiteralsSize + compressedSequencesSize;
         if (compressedSize == 0) {
             // not compressible
+            context.huffmanContext.discardTemporaryTable();
             return compressedSize;
         }
 
         // Check compressibility
         int maxCompressedSize = inputSize - calculateMinimumGain(inputSize, parameters.getStrategy());
         if (compressedSize > maxCompressedSize) {
-            return 0; // not compressed
+            // Not compressed: the block is stored raw, so the decoder never sees
+            // a Huffman table built for it. Without this, the table stays a
+            // candidate, the next committed block adopts it, and a later block
+            // reusing it (treeless literals) cannot be decoded. Inherited from
+            // aircompressor 3.16.
+            context.huffmanContext.discardTemporaryTable();
+            return 0;
         }
 
         // confirm repeated offsets and entropy tables

@@ -144,6 +144,30 @@
     (for [n [100 1000 4000 6200 9000 16384 70000 131072 131073 500000 2000000]]
       [(str "text-" n) (text n)])))
 
+(defn stale-huffman-input
+  "Three 128 KiB blocks found by review: block 1 builds a Huffman table but is
+   stored raw (it misses the minimum gain by a few bytes), block 2 commits with
+   raw literals, block 3 reuses the table. aircompressor 3.16 (and zstd-java
+   0.1.13) left the table of the uncommitted block as a candidate, so block 3
+   referred to a table the decoder never received. Generated with mulberry32
+   (seed 7), as the reviewer's JavaScript did, so the bytes are the same."
+  ^bytes []
+  (let [s (atom (int 7))
+        imul (fn [a b] (unchecked-int (unchecked-multiply (long a) (long b))))
+        u>>> (fn [x n] (unchecked-int (unsigned-bit-shift-right (bit-and (long x) 0xffffffff) n)))
+        rand (fn []
+               (let [s' (swap! s #(unchecked-int (+ (long %) 0x6d2b79f5)))
+                     t (imul (bit-xor s' (u>>> s' 15)) (bit-or 1 s'))
+                     t (bit-xor (unchecked-int (+ t (imul (bit-xor t (u>>> t 7)) (bit-or 61 t)))) t)]
+                 (/ (double (bit-and (bit-xor t (u>>> t 14)) 0xffffffff)) 4294967296.0)))
+        block 131072
+        b (byte-array (* 3 block))]
+    (dotimes [i block]
+      (aset b i (unchecked-byte (if (< (rand) 0.15961) (long (Math/floor (* (rand) 16))) (long (Math/floor (* (rand) 256)))))))
+    (dotimes [i 600]
+      (aset b (+ (* 2 block) i) (unchecked-byte (long (Math/floor (* (Math/pow (rand) 3) 256))))))
+    b))
+
 (defn -main [& dirs]
   (let [blobs (map (fn [[p b]] [p b]) (filter #(.endsWith ^String (first %) ".raw") (mapcat files (take-last 1 dirs))))
         corpora (mapcat files (butlast dirs))
@@ -152,6 +176,11 @@
         inputs (concat (synthetic) corpora blobs)]
     (println "inputs:" (count inputs) "bytes:" (reduce + (map (comp alength second) inputs)))
     (run-inputs inputs)
+    (let [b (stale-huffman-input) n (alength b)]
+      (check [:stale-huffman :aircompressor-still-broken]
+             #(try (Zstd/decompress (air-compress b) n) false (catch Exception _ true)))
+      (check [:stale-huffman :ours->jni] #(Arrays/equals b (Zstd/decompress (ours-compress b) n)))
+      (check [:stale-huffman :ours->ours] #(Arrays/equals b (ours-decompress (ours-compress b) n))))
     (println "failures:" (count @failures))
     (doseq [f (take 20 @failures)] (println "  " f))
     (println "concurrent mismatches:" (concurrent-identical inputs 8))
