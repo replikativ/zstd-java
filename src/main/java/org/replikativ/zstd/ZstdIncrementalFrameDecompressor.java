@@ -69,6 +69,8 @@ public class ZstdIncrementalFrameDecompressor
     private long windowPosition = ARRAY_BYTE_BASE_OFFSET;
 
     private XxHash64 partialHash;
+    // bytes the current frame has decoded, checked against its content size
+    private long frameDecodedSize;
 
     public boolean isAtStoppingPoint()
     {
@@ -207,6 +209,7 @@ public class ZstdIncrementalFrameDecompressor
                 int decodedSize;
                 switch (blockType) {
                     case RAW_BLOCK -> {
+                        verify(blockSize <= MAX_BLOCK_SIZE, input, "Block size too large");
                         if (inputLimit - input < blockSize) {
                             inputRequired(inputAddress, outputOffset, input, output, blockSize);
                             return;
@@ -216,6 +219,7 @@ public class ZstdIncrementalFrameDecompressor
                         input += blockSize;
                     }
                     case RLE_BLOCK -> {
+                        verify(blockSize <= MAX_BLOCK_SIZE, input, "Block size too large");
                         if (inputLimit - input < 1) {
                             inputRequired(inputAddress, outputOffset, input, output, 1);
                             return;
@@ -236,7 +240,9 @@ public class ZstdIncrementalFrameDecompressor
                     default -> throw fail(input, "Invalid block type");
                 }
                 windowPosition += decodedSize;
+                frameDecodedSize += decodedSize;
                 if (lastBlock) {
+                    verify(frameHeader.contentSize < 0 || frameDecodedSize == frameHeader.contentSize, input, "Decoded size does not match the frame content size");
                     state = State.READ_BLOCK_CHECKSUM;
                 }
                 else {
@@ -277,6 +283,7 @@ public class ZstdIncrementalFrameDecompressor
     private void reset()
     {
         frameDecompressor.reset();
+        frameDecodedSize = 0;
 
         windowAddress = ARRAY_BYTE_BASE_OFFSET;
         windowPosition = ARRAY_BYTE_BASE_OFFSET;

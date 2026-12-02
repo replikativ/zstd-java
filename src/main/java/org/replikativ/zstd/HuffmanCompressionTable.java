@@ -107,29 +107,27 @@ final class HuffmanCompressionTable
         // populate the leaves of the node table from the histogram of counts
         // in descending order by count, ascending by symbol value.
         //
-        // The order is exactly that of aircompressor's insertion sort, whose
-        // loop stops at position 1: symbol 0 stays at position 0, and symbols
-        // 1..maxSymbol follow by descending count, ties by ascending symbol.
-        // Bucketed by the count's highest bit instead (buckets never reorder
-        // counts across them), then a stable insertion sort within each bucket.
-        short current = 0;
-
-        nodeTable.count[0] = counts[0];
-        nodeTable.symbols[0] = 0;
+        // aircompressor's insertion sort stopped at position 1, so symbol 0
+        // stayed first whatever its count and got one of the shortest codes
+        // even when it never occurs. Every symbol is sorted here, as libzstd's
+        // HUF_sort does. Bucketed by the count's highest bit (buckets never
+        // reorder counts across them), then a stable insertion sort within
+        // each bucket.
+        short current;
 
         int[] bucketStart = new int[34]; // bucket b: counts with highest bit b-1, 0 for a zero count
-        for (int symbol = 1; symbol <= maxSymbol; symbol++) {
+        for (int symbol = 0; symbol <= maxSymbol; symbol++) {
             bucketStart[bucketOf(counts[symbol])]++;
         }
-        // positions from 1, largest bucket first
-        int position = 1;
+        // positions from 0, largest bucket first
+        int position = 0;
         for (int b = 33; b >= 0; b--) {
             int size = bucketStart[b];
             bucketStart[b] = position;
             position += size;
         }
         int[] next = bucketStart.clone();
-        for (int symbol = 1; symbol <= maxSymbol; symbol++) {
+        for (int symbol = 0; symbol <= maxSymbol; symbol++) {
             int count = counts[symbol];
             int at = next[bucketOf(count)]++;
             nodeTable.count[at] = count;
@@ -276,6 +274,12 @@ final class HuffmanCompressionTable
 
             // #entries = #symbols - 1 since last symbol is implicit. Thus, #entries = (maxSymbol + 1) - 1 = maxSymbol
             int entryCount = maxSymbol;
+
+            if (entryCount > 128) {
+                // the header byte 127 + #entries holds at most 128 entries
+                // (libzstd refuses this too); the caller stores literals raw
+                return 0;
+            }
 
             size = (entryCount + 1) / 2;  // ceil(#entries / 2)
             checkArgument(size + 1 /* header */ <= outputSize, "Output size too small"); // 2 entries per byte

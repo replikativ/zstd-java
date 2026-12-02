@@ -174,11 +174,13 @@ class ZstdFrameDecompressor
                 int decodedSize;
                 switch (blockType) {
                     case RAW_BLOCK -> {
+                        verify(blockSize <= MAX_BLOCK_SIZE, input, "Block size too large");
                         verify(input + blockSize <= inputLimit, input, "Not enough input bytes");
                         decodedSize = decodeRawBlock(inputBase, input, blockSize, outputBase, output, outputLimit);
                         input += blockSize;
                     }
                     case RLE_BLOCK -> {
+                        verify(blockSize <= MAX_BLOCK_SIZE, input, "Block size too large");
                         verify(input + 1 <= inputLimit, input, "Not enough input bytes");
                         decodedSize = decodeRleBlock(blockSize, inputBase, input, outputBase, output, outputLimit);
                         input += 1;
@@ -194,6 +196,10 @@ class ZstdFrameDecompressor
                 output += decodedSize;
             }
             while (!lastBlock);
+
+            // the content size is outside the checksum: a frame that decodes
+            // to another size is corrupt
+            verify(frameHeader.contentSize < 0 || output - outputStart == frameHeader.contentSize, input, "Decoded size does not match the frame content size");
 
             if (frameHeader.hasChecksum) {
                 int decodedFrameSize = (int) (output - outputStart);
@@ -222,6 +228,10 @@ class ZstdFrameDecompressor
         currentLiteralsLengthTable = null;
         currentOffsetCodesTable = null;
         currentMatchLengthTable = null;
+
+        // a Huffman table does not carry over from an earlier frame: treeless
+        // literals in a frame that sent no table are corrupt
+        huffman.reset();
     }
 
     static int decodeRawBlock(Object inputBase, long inputAddress, int blockSize, Object outputBase, long outputAddress, long outputLimit)
@@ -332,17 +342,21 @@ class ZstdFrameDecompressor
 
         // decode header
         int sequenceCount = MEMORY.getByte(inputBase, input++) & 0xFF;
+        if (sequenceCount == 255) {
+            verify(input + SIZE_OF_SHORT <= inputLimit, input, "Not enough input bytes");
+            sequenceCount = (MEMORY.getShort(inputBase, input) & 0xFFFF) + LONG_NUMBER_OF_SEQUENCES;
+            input += SIZE_OF_SHORT;
+        }
+        else if (sequenceCount > 127) {
+            // the 2-byte form may also say 0 (valid, though libzstd never writes it)
+            verify(input < inputLimit, input, "Not enough input bytes");
+            sequenceCount = ((sequenceCount - 128) << 8) + (MEMORY.getByte(inputBase, input++) & 0xFF);
+        }
+        if (sequenceCount == 0) {
+            // no sequences: the block ends here
+            verify(input == inputLimit, input, "Extraneous data after an empty sequences section");
+        }
         if (sequenceCount != 0) {
-            if (sequenceCount == 255) {
-                verify(input + SIZE_OF_SHORT <= inputLimit, input, "Not enough input bytes");
-                sequenceCount = (MEMORY.getShort(inputBase, input) & 0xFFFF) + LONG_NUMBER_OF_SEQUENCES;
-                input += SIZE_OF_SHORT;
-            }
-            else if (sequenceCount > 127) {
-                verify(input < inputLimit, input, "Not enough input bytes");
-                sequenceCount = ((sequenceCount - 128) << 8) + (MEMORY.getByte(inputBase, input++) & 0xFF);
-            }
-
             verify(input + SIZE_OF_INT <= inputLimit, input, "Not enough input bytes");
 
             byte type = MEMORY.getByte(inputBase, input++);
@@ -431,9 +445,8 @@ class ZstdFrameDecompressor
                             temp = previousOffsets[offset];
                         }
 
-                        if (temp == 0) {
-                            temp = 1;
-                        }
+                        // repeat offset 1 minus one: 0 is not a valid offset
+                        verify(temp != 0, input, "Offset 0 is invalid");
 
                         if (offset != 1) {
                             previousOffsets[2] = previousOffsets[1];
@@ -871,6 +884,7 @@ class ZstdFrameDecompressor
         verify(input < inputLimit, input, "Not enough input bytes");
 
         int frameHeaderDescriptor = MEMORY.getByte(inputBase, input++) & 0xFF;
+        verify((frameHeaderDescriptor & 0b1000) == 0, input, "Reserved frame header bit set");
         boolean singleSegment = (frameHeaderDescriptor & 0b100000) != 0;
         int dictionaryDescriptor = frameHeaderDescriptor & 0b11;
         int contentSizeDescriptor = frameHeaderDescriptor >>> 6;
@@ -889,8 +903,10 @@ class ZstdFrameDecompressor
             int exponent = windowDescriptor >>> 3;
             int mantissa = windowDescriptor & 0b111;
 
-            int base = 1 << (MIN_WINDOW_LOG + exponent);
-            windowSize = base + (base / 8) * mantissa;
+            long base = 1L << (MIN_WINDOW_LOG + exponent);
+            long size = base + (base / 8) * mantissa;
+            verify(size <= Integer.MAX_VALUE, input, "Window size too large");
+            windowSize = (int) size;
         }
 
         // decode dictionary id

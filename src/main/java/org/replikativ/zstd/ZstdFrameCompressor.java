@@ -261,7 +261,16 @@ final class ZstdFrameCompressor
                 context.sequenceStore.literalsLength);
         output += compressedLiteralsSize;
 
-        int compressedSequencesSize = SequenceEncoder.compressSequences(outputBase, output, (int) (outputLimit - output), context.sequenceStore, parameters.getStrategy(), context.sequenceEncodingContext);
+        int compressedSequencesSize;
+        try {
+            compressedSequencesSize = SequenceEncoder.compressSequences(outputBase, output, (int) (outputLimit - output), context.sequenceStore, parameters.getStrategy(), context.sequenceEncodingContext);
+        }
+        catch (IllegalArgumentException e) {
+            // the sequences do not fit the output: store the block raw, as
+            // libzstd does for dstSize_tooSmall
+            context.huffmanContext.discardTemporaryTable();
+            return 0;
+        }
 
         int compressedSize = compressedLiteralsSize + compressedSequencesSize;
         if (compressedSize == 0) {
@@ -347,6 +356,12 @@ final class ZstdFrameCompressor
                     context.getCompressionTableWorkspace());
 
             serializedTableSize = newTable.write(outputBase, outputAddress + headerSize, outputSize - headerSize, context.getTableWriterWorkspace());
+
+            if (serializedTableSize == 0) {
+                // the weights cannot be serialized (more than 128 raw weights)
+                context.discardTemporaryTable();
+                return rawLiterals(outputBase, outputAddress, outputSize, literals, ARRAY_BYTE_BASE_OFFSET, literalsSize);
+            }
 
             // Check if using previous huffman table is beneficial
             if (canReuse && previousTable.estimateCompressedSize(counts, maxSymbol) <= serializedTableSize + newTable.estimateCompressedSize(counts, maxSymbol)) {

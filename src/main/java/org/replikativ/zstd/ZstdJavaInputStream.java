@@ -95,7 +95,13 @@ public final class ZstdJavaInputStream
                         outputOffset + outputUsed,
                         outputLimit);
             }
-            catch (IndexOutOfBoundsException e) {
+            catch (MalformedInputException e) {
+                throw e;
+            }
+            catch (RuntimeException e) {
+                // corrupt input surfaces from deep inside the decoder as index,
+                // arithmetic or state errors: all mean malformed input, as on
+                // the one-shot path
                 throw MalformedInputException.of(inputBufferOffset, e);
             }
 
