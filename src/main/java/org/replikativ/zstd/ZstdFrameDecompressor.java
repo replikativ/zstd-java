@@ -189,6 +189,7 @@ class ZstdFrameDecompressor
                         verify(blockSize <= frameHeader.blockSizeMax(), input, "Block size too large");
                         verify(input + blockSize <= inputLimit, input, "Not enough input bytes");
                         decodedSize = decodeCompressedBlock(inputBase, input, blockSize, outputBase, output, outputLimit, frameHeader.windowSize, outputAddress);
+                        verify(decodedSize <= frameHeader.blockSizeMax(), input, "Decoded block size too large");
                         input += blockSize;
                     }
                     default -> throw fail(input, "Invalid block type");
@@ -358,7 +359,9 @@ class ZstdFrameDecompressor
             verify(input == inputLimit, input, "Extraneous data after an empty sequences section");
         }
         if (sequenceCount != 0) {
-            verify(input + SIZE_OF_INT <= inputLimit, input, "Not enough input bytes");
+            // the modes byte; each table description and the bitstream check
+            // their own bounds (a bitstream may be a single byte)
+            verify(input < inputLimit, input, "Not enough input bytes");
 
             byte type = MEMORY.getByte(inputBase, input++);
 

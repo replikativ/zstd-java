@@ -53,6 +53,12 @@ decompressor.decompress(out, 0, compressedSize, restored, 0, restored.length);
 format. For many small blocks prefer the block API: a stream allocates its
 window buffers per instance.
 
+`ZstdJavaInputStream` reads frames until its input ends: it skips skippable
+frames, returns end of stream for empty input, and rejects bytes after the last
+frame that do not form another frame (since 0.1.15; zstd-jni's
+`ZstdInputStream` rejects them too). A caller that keeps other data after the
+frames on the same stream should hand the decoder only the frames.
+
 The compressor implements zstd level 3 (zstd's default); the decompressor reads
 frames of any level.
 
@@ -81,9 +87,16 @@ Fixes over aircompressor 3.16:
   form of a zero sequence count (aircompressor#422) and rejects data after it,
   checks the decoded size against the frame's content size, and rejects offset
   0, the reserved header bit and oversized raw or RLE blocks (0.1.15).
-- Blocks are limited to the frame's window (as libzstd 1.5.7 does), and the
-  stream decoder skips skippable frames and rejects data after the last frame
-  (0.1.15).
+- Blocks are limited to the frame's window (RFC 8878 Block_Maximum_Size, as
+  libzstd's streaming decoder enforces; its one-shot API bounds only compressed
+  blocks), and the stream decoder skips skippable frames and rejects data after
+  the last frame (0.1.15).
+- A sequences section may be as short as the modes byte and a one-byte
+  bitstream (repeated tables); aircompressor required four bytes and rejected
+  such valid frames. Compressed blocks may not decode to more than the block
+  maximum. Empty input is an empty stream. With a caller buffer smaller than
+  `maxCompressedLength`, the compressor no longer writes a byte past it
+  (0.1.16).
 - Every corrupt-input failure, in the one-shot and the stream decoder, is a
   `MalformedInputException` (0.1.15).
 

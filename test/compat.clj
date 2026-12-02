@@ -279,6 +279,76 @@
      (and (ok? #(.decompress (ZstdJavaDecompressor.) frame 0 (alength frame) (byte-array 2000000) 0 2000000))
           (ok? #(with-open [i (ZstdJavaInputStream. (trickle frame 1))] (.readAllBytes i)))))))
 
+(defn edge ^bytes [name]
+  (java.nio.file.Files/readAllBytes (.toPath (java.io.File. (str "test/edge/" name)))))
+
+(defn overrun-inputs
+  "Inputs from a seeded generator (the review's Overrun probe): #0 needs the
+   raw fallback with a tight buffer, #13 made the encoder write past it."
+  [k]
+  (let [r (Random. 1)]
+    (vec (for [_ (range k)]
+           (let [n (+ 20 (.nextInt r 3000)) in (byte-array n) mode (.nextInt r 4)]
+             (dotimes [i n]
+               (aset in i (unchecked-byte
+                           (case mode
+                             0 (if (zero? (mod i 3)) (.nextInt r 256) (+ (int \a) (mod i 7)))
+                             1 (if (zero? (.nextInt r 8)) (.nextInt r 256) (int (.charAt "abcdefgh" (mod i 8))))
+                             2 (.nextInt r 256)
+                             (if (even? (quot i 16)) (.nextInt r 256) (aget in (max 0 (- i 16))))))))
+             in)))))
+
+(defn- private-instance [class-name types args]
+  (let [c (Class/forName (str "org.replikativ.zstd." class-name))]
+    (.newInstance (doto (.getDeclaredConstructor c (into-array Class types)) (.setAccessible true)) (object-array args))))
+
+(defn- private-call [obj name types args]
+  (.invoke (doto (.getDeclaredMethod (class obj) name (into-array Class types)) (.setAccessible true)) obj (object-array args)))
+
+(defn followup-rules
+  "Review findings on 0.1.15: each check fails on the version before its fix."
+  []
+  ;; the second block repeats RLE tables, so its sequences section is two
+  ;; bytes; 0.1.15 asked for four ("Not enough input bytes")
+  (let [f (edge "e10_repeat_rle_tables.zst")
+        expected (Zstd/decompress f 16)]
+    (check [:followups :short-sequences-section]
+           #(and (Arrays/equals expected (ours-decompress f 16))
+                 (Arrays/equals expected (with-open [i (ZstdJavaInputStream. (trickle f 1))] (.readAllBytes i))))))
+  ;; a compressed block decoding to 1031 bytes in a 1 KiB window
+  (check [:followups :decoded-block-larger-than-window] #(rejects? (edge "e14_win1k_decoded_1031_INVALID.zst")))
+  (check [:followups :compressed-block-larger-than-window] #(rejects? (edge "e13b_win1k_cblock_1025_INVALID.zst")))
+  (check [:followups :data-after-zero-sequence-count] #(rejects? (edge "e09c_zeroseq_extra_INVALID.zst")))
+  ;; empty input is an empty stream, as for zstd-jni's stream and the one-shot path
+  (check [:followups :empty-stream]
+         #(zero? (alength (with-open [i (ZstdJavaInputStream. (ByteArrayInputStream. (byte-array 0)))] (.readAllBytes i)))))
+  ;; window exponent 22: a window of 2^32 bytes does not fit an int
+  (check [:followups :window-beyond-int]
+         #(rejects? (byte-array [0x28 0xB5 0x2F 0xFD 0x00 (unchecked-byte 0xB0) 0x51 0x00 0x00 1 2 3 4 5 6 7 8 9 10])))
+  (let [inputs (overrun-inputs 14)]
+    ;; sequences that do not fit a tight buffer: the block is stored raw
+    ;; (0.1.14 threw IllegalArgumentException)
+    (let [^bytes in (inputs 0) out (byte-array 1966)]
+      (check [:followups :tight-buffer-stores-raw]
+             #(let [n (.compress ours-comp in 0 (alength in) out 0 1966)]
+                (Arrays/equals in (Zstd/decompress (Arrays/copyOf out n) (alength in))))))
+    ;; an RLE sequence table byte must not land past the caller's limit
+    (let [^bytes in (inputs 13) out (byte-array (+ 929 64))]
+      (Arrays/fill out (byte 0x5A))
+      (check [:followups :never-writes-past-the-limit]
+             #(do (try (.compress ours-comp in 0 (alength in) out 0 929) (catch IllegalArgumentException _ nil))
+                  (every? (fn [i] (= 0x5A (aget out i))) (range 929 (alength out)))))))
+  ;; 256 symbols of equal count: weights do not compress, and raw 4-bit
+  ;; weights hold at most 128 entries; the table says so instead of throwing
+  ;; (0.1.14: ArrayIndexOutOfBoundsException)
+  (check [:followups :raw-weights-over-128]
+         #(let [t (private-instance "HuffmanCompressionTable" [Integer/TYPE] [(int 256)])
+                counts (int-array 256 1)]
+            (private-call t "initialize" [(Class/forName "[I") Integer/TYPE Integer/TYPE (Class/forName "org.replikativ.zstd.HuffmanCompressionTableWorkspace")]
+                          [counts (int 255) (int 8) (private-instance "HuffmanCompressionTableWorkspace" [] [])])
+            (zero? (private-call t "write" [Object Long/TYPE Integer/TYPE (Class/forName "org.replikativ.zstd.HuffmanTableWriterWorkspace")]
+                                 [(byte-array 1024) (long 0) (int 1024) (private-instance "HuffmanTableWriterWorkspace" [] [])])))))
+
 (defn decoder-rules
   "Frames libzstd rejects must be rejected here too, one-shot and streamed;
    skippable frames are skipped by both."
@@ -287,14 +357,13 @@
         frame (ours-compress text)
         cat (fn [& bs] (let [o (ByteArrayOutputStream.)] (doseq [^bytes b bs] (.write o b)) (.toByteArray o)))
         skippable (byte-array [0x50 0x2A 0x4D 0x18 3 0 0 0 1 2 3])]
-    ;; a treeless block after a frame that loaded a table, in a frame that sent
-    ;; none: aircompressor's stale-table frame, checksum removed
-    (let [^bytes bad (let [f (air-compress (stale-huffman-input))] (aset f 4 (unchecked-byte (bit-and (aget f 4) (bit-not 4)))) (Arrays/copyOf f (- (alength f) 4)))]
-      (check [:rules :huffman-table-per-frame] #(rejects? (cat frame bad) #"Dictionary is corrupted")))
+    ;; a frame that loads a Huffman table, then a frame whose treeless block
+    ;; refers to a table it never sent (test/edge/README.md)
+    (check [:rules :huffman-table-per-frame] #(rejects? (edge "huffman-table-per-frame_INVALID.zst") #"Dictionary is corrupted"))
     (check [:rules :trailing-byte] #(rejects? (cat frame (byte-array [2]))))
     ;; a 2 KiB raw block in a frame with a 1 KiB window: blocks are limited to
-    ;; min(window, 128 KiB) (RFC 8878 3.1.1.2.4); libzstd 1.5.7 rejects it
-    ;; ("Decompressed Block Size Exceeds Maximum"), zstd-jni's 1.5.6 does not yet
+    ;; min(window, 128 KiB) (RFC 8878 Block_Maximum_Size). libzstd's streaming
+    ;; decoder rejects it; its one-shot API bounds only compressed blocks
     (let [blk (+ 1 (bit-shift-left 2048 3))
           f (cat (byte-array [0x28 0xB5 0x2F 0xFD 0x00 0x00 (bit-and blk 0xff) (bit-and (bit-shift-right blk 8) 0xff) (bit-shift-right blk 16)]) (byte-array 2048))]
       (check [:rules :block-larger-than-window] #(rejects? f #"Block size")))
@@ -320,6 +389,7 @@
     (run-inputs inputs)
     (golden)
     (decoder-rules)
+    (followup-rules)
     (let [{:keys [frames fails]} (directed ours-compress 6)]
       (println "directed state transitions:" frames "frames," fails "undecodable")
       (check [:directed :ours] #(zero? fails)))
