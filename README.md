@@ -63,14 +63,28 @@ frames of any level.
 - `ZstdJavaCompressor` pools its compression contexts (hash tables, sequence
   buffers) instead of allocating them per call. An instance is safe to share
   between threads.
-- Huffman leaves are bucket sorted (same order as aircompressor's insertion
-  sort) and byte histograms are counted with four interleaved arrays.
-- Corrupt input the decoder overruns on is reported as
-  `MalformedInputException` rather than `ArrayIndexOutOfBoundsException` or
-  `IllegalStateException`.
+- Huffman leaves are bucket sorted and byte histograms are counted with four
+  interleaved arrays.
 - No `MemorySegment` API, no native implementation, no Hadoop codecs.
 
-Compressed output is byte-identical to aircompressor's.
+Fixes over aircompressor 3.16:
+
+- The compressor could write frames no decoder accepts: a Huffman table built
+  for a block that is then stored raw was later reused (0.1.14).
+- Byte 0 is sorted with the other symbols when building Huffman codes;
+  aircompressor gave it one of the shortest codes even when it never occurs.
+  Output is about 0.4 % smaller on text and database nodes (0.1.15).
+- When the sequences of a block do not fit, the block is stored raw instead of
+  throwing; a table of more than 128 raw Huffman weights is never written
+  (0.1.15).
+- The decoder forgets the Huffman table between frames, accepts the two-byte
+  form of a zero sequence count (aircompressor#422) and rejects data after it,
+  checks the decoded size against the frame's content size, and rejects offset
+  0, the reserved header bit and oversized raw or RLE blocks (0.1.15).
+- Every corrupt-input failure, in the one-shot and the stream decoder, is a
+  `MalformedInputException` (0.1.15).
+
+Compressed output is therefore no longer byte-identical to aircompressor's.
 
 ## Performance
 
@@ -82,15 +96,21 @@ Canterbury and Calgary corpora, JDK 25, interleaved runs on a loaded machine
 |---|---|---|---|
 | this library, nodes | 0.6x zstd-jni | 0.73x zstd-jni | 5.80 (zstd-jni 5.82) |
 | this library, corpus | 0.64x zstd-jni | 0.5x zstd-jni | 3.55 (zstd-jni 3.57) |
-| this library vs aircompressor (Unsafe), nodes | 1.35-1.45x | ~1x | same bytes |
+| this library vs aircompressor (Unsafe), nodes | 1.35-1.45x | ~1x | 0.5 % smaller |
 
 ## Testing
 
-`test/compat.clj` checks, against `zstd-jni`: round trips in both directions at
-levels 1/3/9/19 with and without checksums, the streaming classes, decompressed
-size, byte-identical output to aircompressor (also with eight threads sharing a
-compressor), and mutated or truncated frames, which must decode or raise
-`MalformedInputException`.
+`test/compat.clj` uses `zstd-jni` (libzstd) as the oracle:
+
+- round trips in both directions at levels 1/3/9/19, with and without checksums;
+- the streaming classes and decompressed size;
+- zstd's own golden vectors (`test/golden`, BSD);
+- a directed harness that steers blocks to the boundary where a Huffman table
+  is built but the block is stored raw. It still finds aircompressor's bug;
+- the same frames from eight threads sharing a compressor;
+- compressed size, which must not grow over aircompressor's;
+- mutated or truncated frames, which must decode or raise
+  `MalformedInputException`, one-shot and streamed.
 
 ```
 clojure -T:build javac
@@ -100,7 +120,8 @@ clojure -M:smoke                                            # Java 17: zstd-jni 
 clojure -M:test -m bench <dir of .raw blobs> <corpus dir>
 ```
 
-The full suite needs Java 22+ for its aircompressor oracle; `:smoke` runs on 17.
+The full suite needs Java 22+ for its aircompressor size reference; `:smoke`
+runs on 17.
 
 ## License
 
