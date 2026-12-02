@@ -40,8 +40,10 @@ class FrameHeader
 
     /**
      * The largest block this frame may hold: the window size, or the content
-     * size for a single-segment frame, and never more than 128 KiB. libzstd
-     * rejects larger blocks of every type.
+     * size for a single-segment frame, and never more than 128 KiB (RFC 8878,
+     * Block_Maximum_Size). It bounds blocks of every type and the decoded size
+     * of compressed blocks, as libzstd's streaming decoder does
+     * (ZSTD_decompressContinue); its one-shot API bounds only compressed blocks.
      */
     public int blockSizeMax()
     {

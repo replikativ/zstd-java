@@ -79,7 +79,9 @@ public class ZstdIncrementalFrameDecompressor
 
     public boolean isAtStoppingPoint()
     {
-        return state == State.READ_FRAME_MAGIC;
+        // before the first frame, too: empty input is an empty stream, as for
+        // zstd-jni's stream and the one-shot decoder
+        return state == State.INITIAL || state == State.READ_FRAME_MAGIC;
     }
 
     public int getInputConsumed()
@@ -265,6 +267,7 @@ public class ZstdIncrementalFrameDecompressor
                         }
                         verify(windowLimit - windowPosition >= MAX_BLOCK_SIZE, input, "window buffer is too small");
                         decodedSize = frameDecompressor.decodeCompressedBlock(inputBase, input, blockSize, windowBase, windowPosition, windowLimit, frameHeader.windowSize, windowAddress);
+                        verify(decodedSize <= frameHeader.blockSizeMax(), input, "Decoded block size too large");
                         input += blockSize;
                     }
                     default -> throw fail(input, "Invalid block type");
