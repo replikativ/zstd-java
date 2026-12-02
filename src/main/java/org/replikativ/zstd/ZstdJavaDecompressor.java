@@ -39,7 +39,11 @@ public class ZstdJavaDecompressor
         try {
             return decompressor.decompress(input, inputAddress, inputLimit, output, outputAddress, outputLimit);
         }
-        catch (IndexOutOfBoundsException | IllegalStateException e) {
+        catch (MalformedInputException e) {
+            throw e;
+        }
+        catch (RuntimeException e) {
+            // ranges are checked above, so anything else is corrupt input
             throw MalformedInputException.of(inputOffset, e);
         }
     }
@@ -53,7 +57,10 @@ public class ZstdJavaDecompressor
         try {
             return ZstdFrameDecompressor.getDecompressedSize(input, baseAddress, baseAddress + length);
         }
-        catch (IndexOutOfBoundsException | IllegalStateException e) {
+        catch (MalformedInputException e) {
+            throw e;
+        }
+        catch (RuntimeException e) {
             throw MalformedInputException.of(offset, e);
         }
     }

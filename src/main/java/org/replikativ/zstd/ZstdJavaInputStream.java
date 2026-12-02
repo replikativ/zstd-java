@@ -81,6 +81,10 @@ public final class ZstdJavaInputStream
             boolean enoughInput = fillInputBufferIfNecessary(decompressor.getInputRequired());
             if (!enoughInput) {
                 if (decompressor.isAtStoppingPoint()) {
+                    // between frames, but bytes too few for another frame remain
+                    if (inputBufferLimit > inputBufferOffset) {
+                        throw new MalformedInputException(inputBufferOffset, "Trailing data after the last frame");
+                    }
                     return outputUsed > 0 ? outputUsed : -1;
                 }
                 throw new IOException("Not enough input bytes");
@@ -95,7 +99,13 @@ public final class ZstdJavaInputStream
                         outputOffset + outputUsed,
                         outputLimit);
             }
-            catch (IndexOutOfBoundsException e) {
+            catch (MalformedInputException e) {
+                throw e;
+            }
+            catch (RuntimeException e) {
+                // corrupt input surfaces from deep inside the decoder as index,
+                // arithmetic or state errors: all mean malformed input, as on
+                // the one-shot path
                 throw MalformedInputException.of(inputBufferOffset, e);
             }
 

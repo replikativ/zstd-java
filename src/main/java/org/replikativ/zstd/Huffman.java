@@ -49,6 +49,12 @@ class Huffman
         return tableLog != -1;
     }
 
+    /** Forget the table: a frame starts without one. */
+    public void reset()
+    {
+        tableLog = -1;
+    }
+
     public int readTable(final Object inputBase, final long inputAddress, final int size)
     {
         Arrays.fill(ranks, 0);
