@@ -174,18 +174,19 @@ class ZstdFrameDecompressor
                 int decodedSize;
                 switch (blockType) {
                     case RAW_BLOCK -> {
-                        verify(blockSize <= MAX_BLOCK_SIZE, input, "Block size too large");
+                        verify(blockSize <= frameHeader.blockSizeMax(), input, "Block size too large");
                         verify(input + blockSize <= inputLimit, input, "Not enough input bytes");
                         decodedSize = decodeRawBlock(inputBase, input, blockSize, outputBase, output, outputLimit);
                         input += blockSize;
                     }
                     case RLE_BLOCK -> {
-                        verify(blockSize <= MAX_BLOCK_SIZE, input, "Block size too large");
+                        verify(blockSize <= frameHeader.blockSizeMax(), input, "Block size too large");
                         verify(input + 1 <= inputLimit, input, "Not enough input bytes");
                         decodedSize = decodeRleBlock(blockSize, inputBase, input, outputBase, output, outputLimit);
                         input += 1;
                     }
                     case COMPRESSED_BLOCK -> {
+                        verify(blockSize <= frameHeader.blockSizeMax(), input, "Block size too large");
                         verify(input + blockSize <= inputLimit, input, "Not enough input bytes");
                         decodedSize = decodeCompressedBlock(inputBase, input, blockSize, outputBase, output, outputLimit, frameHeader.windowSize, outputAddress);
                         input += blockSize;

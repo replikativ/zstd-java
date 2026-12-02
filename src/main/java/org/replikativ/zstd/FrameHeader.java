@@ -38,6 +38,17 @@ class FrameHeader
         this.hasChecksum = hasChecksum;
     }
 
+    /**
+     * The largest block this frame may hold: the window size, or the content
+     * size for a single-segment frame, and never more than 128 KiB. libzstd
+     * rejects larger blocks of every type.
+     */
+    public int blockSizeMax()
+    {
+        long limit = windowSize >= 0 ? windowSize : contentSize;
+        return (int) min(Constants.MAX_BLOCK_SIZE, limit);
+    }
+
     public int computeRequiredOutputBufferLookBackSize()
     {
         if (contentSize < 0) {

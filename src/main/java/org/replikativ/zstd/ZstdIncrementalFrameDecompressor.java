@@ -20,6 +20,8 @@ import static org.replikativ.zstd.Constants.COMPRESSED_BLOCK;
 import static org.replikativ.zstd.Constants.MAX_BLOCK_SIZE;
 import static org.replikativ.zstd.Constants.RAW_BLOCK;
 import static org.replikativ.zstd.Constants.RLE_BLOCK;
+import static org.replikativ.zstd.Constants.SKIPPABLE_MAGIC_NUMBER;
+import static org.replikativ.zstd.Constants.SKIPPABLE_MAGIC_NUMBER_MASK;
 import static org.replikativ.zstd.Constants.SIZE_OF_BLOCK_HEADER;
 import static org.replikativ.zstd.Constants.SIZE_OF_INT;
 import static org.replikativ.zstd.Memory.MEMORY;
@@ -43,6 +45,7 @@ public class ZstdIncrementalFrameDecompressor
     private enum State {
         INITIAL,
         READ_FRAME_MAGIC,
+        SKIP_FRAME,
         READ_FRAME_HEADER,
         READ_BLOCK_HEADER,
         READ_BLOCK,
@@ -69,6 +72,8 @@ public class ZstdIncrementalFrameDecompressor
     private long windowPosition = ARRAY_BYTE_BASE_OFFSET;
 
     private XxHash64 partialHash;
+    // bytes of a skippable frame still to skip
+    private long skipRemaining;
     // bytes the current frame has decoded, checked against its content size
     private long frameDecodedSize;
 
@@ -148,8 +153,32 @@ public class ZstdIncrementalFrameDecompressor
                     inputRequired(inputAddress, outputOffset, input, output, 4);
                     return;
                 }
-                input += verifyMagic(inputBase, input, inputLimit);
-                state = State.READ_FRAME_HEADER;
+                if ((MEMORY.getInt(inputBase, input) & SKIPPABLE_MAGIC_NUMBER_MASK) == SKIPPABLE_MAGIC_NUMBER) {
+                    // a skippable frame: magic, 4-byte size, that many bytes
+                    if (inputLimit - input < 8) {
+                        inputRequired(inputAddress, outputOffset, input, output, 8);
+                        return;
+                    }
+                    skipRemaining = MEMORY.getInt(inputBase, input + 4) & 0xFFFF_FFFFL;
+                    input += 8;
+                    state = State.SKIP_FRAME;
+                }
+                else {
+                    input += verifyMagic(inputBase, input, inputLimit);
+                    state = State.READ_FRAME_HEADER;
+                }
+            }
+
+            if (state == State.SKIP_FRAME) {
+                long skipped = min(skipRemaining, inputLimit - input);
+                input += skipped;
+                skipRemaining -= skipped;
+                if (skipRemaining > 0) {
+                    inputRequired(inputAddress, outputOffset, input, output, 1);
+                    return;
+                }
+                state = State.READ_FRAME_MAGIC;
+                continue;
             }
 
             if (state == State.READ_FRAME_HEADER) {
@@ -209,7 +238,7 @@ public class ZstdIncrementalFrameDecompressor
                 int decodedSize;
                 switch (blockType) {
                     case RAW_BLOCK -> {
-                        verify(blockSize <= MAX_BLOCK_SIZE, input, "Block size too large");
+                        verify(blockSize <= frameHeader.blockSizeMax(), input, "Block size too large");
                         if (inputLimit - input < blockSize) {
                             inputRequired(inputAddress, outputOffset, input, output, blockSize);
                             return;
@@ -219,7 +248,7 @@ public class ZstdIncrementalFrameDecompressor
                         input += blockSize;
                     }
                     case RLE_BLOCK -> {
-                        verify(blockSize <= MAX_BLOCK_SIZE, input, "Block size too large");
+                        verify(blockSize <= frameHeader.blockSizeMax(), input, "Block size too large");
                         if (inputLimit - input < 1) {
                             inputRequired(inputAddress, outputOffset, input, output, 1);
                             return;
@@ -229,6 +258,7 @@ public class ZstdIncrementalFrameDecompressor
                         input += 1;
                     }
                     case COMPRESSED_BLOCK -> {
+                        verify(blockSize <= frameHeader.blockSizeMax(), input, "Block size too large");
                         if (inputLimit - input < blockSize) {
                             inputRequired(inputAddress, outputOffset, input, output, blockSize);
                             return;

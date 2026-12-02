@@ -81,6 +81,10 @@ public final class ZstdJavaInputStream
             boolean enoughInput = fillInputBufferIfNecessary(decompressor.getInputRequired());
             if (!enoughInput) {
                 if (decompressor.isAtStoppingPoint()) {
+                    // between frames, but bytes too few for another frame remain
+                    if (inputBufferLimit > inputBufferOffset) {
+                        throw new MalformedInputException(inputBufferOffset, "Trailing data after the last frame");
+                    }
                     return outputUsed > 0 ? outputUsed : -1;
                 }
                 throw new IOException("Not enough input bytes");

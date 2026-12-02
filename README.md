@@ -81,6 +81,9 @@ Fixes over aircompressor 3.16:
   form of a zero sequence count (aircompressor#422) and rejects data after it,
   checks the decoded size against the frame's content size, and rejects offset
   0, the reserved header bit and oversized raw or RLE blocks (0.1.15).
+- Blocks are limited to the frame's window (as libzstd 1.5.7 does), and the
+  stream decoder skips skippable frames and rejects data after the last frame
+  (0.1.15).
 - Every corrupt-input failure, in the one-shot and the stream decoder, is a
   `MalformedInputException` (0.1.15).
 

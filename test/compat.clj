@@ -269,6 +269,47 @@
                 (swap! fails inc)))))))
     {:frames @frames :fails @fails}))
 
+(defn- rejects?
+  "Both decoders reject `frame` with MalformedInputException (and the message
+   matches `re` when given)."
+  ([^bytes frame] (rejects? frame nil))
+  ([^bytes frame re]
+   (let [ok? (fn [f] (try (f) false
+                          (catch MalformedInputException e (or (nil? re) (boolean (re-find re (.getMessage e)))))))]
+     (and (ok? #(.decompress (ZstdJavaDecompressor.) frame 0 (alength frame) (byte-array 2000000) 0 2000000))
+          (ok? #(with-open [i (ZstdJavaInputStream. (trickle frame 1))] (.readAllBytes i)))))))
+
+(defn decoder-rules
+  "Frames libzstd rejects must be rejected here too, one-shot and streamed;
+   skippable frames are skipped by both."
+  []
+  (let [text (.getBytes (apply str (repeat 500 "etaoin shrdlu ")) "UTF-8")
+        frame (ours-compress text)
+        cat (fn [& bs] (let [o (ByteArrayOutputStream.)] (doseq [^bytes b bs] (.write o b)) (.toByteArray o)))
+        skippable (byte-array [0x50 0x2A 0x4D 0x18 3 0 0 0 1 2 3])]
+    ;; a treeless block after a frame that loaded a table, in a frame that sent
+    ;; none: aircompressor's stale-table frame, checksum removed
+    (let [^bytes bad (let [f (air-compress (stale-huffman-input))] (aset f 4 (unchecked-byte (bit-and (aget f 4) (bit-not 4)))) (Arrays/copyOf f (- (alength f) 4)))]
+      (check [:rules :huffman-table-per-frame] #(rejects? (cat frame bad) #"Dictionary is corrupted")))
+    (check [:rules :trailing-byte] #(rejects? (cat frame (byte-array [2]))))
+    ;; a 2 KiB raw block in a frame with a 1 KiB window: blocks are limited to
+    ;; min(window, 128 KiB) (RFC 8878 3.1.1.2.4); libzstd 1.5.7 rejects it
+    ;; ("Decompressed Block Size Exceeds Maximum"), zstd-jni's 1.5.6 does not yet
+    (let [blk (+ 1 (bit-shift-left 2048 3))
+          f (cat (byte-array [0x28 0xB5 0x2F 0xFD 0x00 0x00 (bit-and blk 0xff) (bit-and (bit-shift-right blk 8) 0xff) (bit-shift-right blk 16)]) (byte-array 2048))]
+      (check [:rules :block-larger-than-window] #(rejects? f #"Block size")))
+    ;; the content size field is outside the checksum
+    (let [f (aclone frame) fhd (bit-and (aget f 4) 0xff)]
+      (assert (= 0x20 (bit-and fhd 0x20)) "single segment frame expected")
+      (aset f 5 (unchecked-byte (inc (aget f 5))))
+      (check [:rules :content-size-mismatch] #(rejects? f)))
+    (let [f (aclone frame)]
+      (aset f 4 (unchecked-byte (bit-or (aget f 4) 8)))
+      (check [:rules :reserved-bit] #(rejects? f #"Reserved")))
+    (check [:rules :stream-skips-skippable-frames]
+           #(Arrays/equals (cat text text)
+                           (with-open [i (ZstdJavaInputStream. (trickle (cat skippable frame skippable frame skippable) 3))] (.readAllBytes i))))))
+
 (defn -main [& dirs]
   (let [blobs (map (fn [[p b]] [p b]) (filter #(.endsWith ^String (first %) ".raw") (mapcat files (take-last 1 dirs))))
         corpora (mapcat files (butlast dirs))
@@ -278,6 +319,7 @@
     (println "inputs:" (count inputs) "bytes:" (reduce + (map (comp alength second) inputs)))
     (run-inputs inputs)
     (golden)
+    (decoder-rules)
     (let [{:keys [frames fails]} (directed ours-compress 6)]
       (println "directed state transitions:" frames "frames," fails "undecodable")
       (check [:directed :ours] #(zero? fails)))
